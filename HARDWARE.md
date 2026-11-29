@@ -1,8 +1,7 @@
 # Hardware reference (Millennium MTR firmware)
 
 Notes from an independent static reverse-engineering of the Nortel/Quortech Millennium **MTR**
-firmware (Zilog Z180), offered to complement this emulator. Full write-up and tooling:
-<https://github.com/tasmaniandroid/millennium-mtr-re>. Everything below is from static analysis of
+firmware (Zilog Z180), offered to complement this emulator. Everything below is from static analysis of
 the ROMs in the `muccc/millennium` collection, cross-checked against this emulator's device models
 (they agree — this documents the firmware side and adds the acceptance details the emulator leaves
 to the firmware). Confidence is noted where it matters.
@@ -58,8 +57,8 @@ This is **Softools' `MMU180` bank-switch runtime** — the firmware was built wi
 **SC180 / SASM180 / SLINK** Z180 toolchain (© Softools, Inc. / Bill Auerbach), identified from a
 byte-exact match of the shipped `MMU180.ASM`. Canonical symbols, if useful in a disassembler:
 `__bank_call` (dispatcher, 0x3260 on NKA1X02), `__bank_jump` (0x32AD), `__bank_ret` (0x32C9),
-`__bank_init` (0x324E), and the `__bank_entry` stub table (0x32F2). A standalone Ghidra analyzer that
-rebuilds this for any image is in the RE repo.
+`__bank_init` (0x324E), and the `__bank_entry` stub table (0x32F2). A standalone Ghidra analyzer
+rebuilds this for any image.
 
 ## Peripheral I/O port map (observed; corrected)
 | Port(s) | Device | Notes |
@@ -70,12 +69,6 @@ rebuilds this for any image is in the RE repo.
 | `0xC0–0xC2` | **SLE4406/GPM103 prepaid counter card** | data=`0xC0` bit1, clock=`0xC1` bit3, reset=`0xC2` bit3 — matches `cardInput`/`smartOutput` |
 | DMA (0x20–0x31) | magnetic-stripe sample feed | |
 | `0xE0–0xE7` | external coin-validator UART (MTR2) | matches `CoinUART` |
-
-**Correction note:** an earlier revision of these notes put the SLE4406 card on `0x40–0x42`. That
-was wrong — `0x40–0x42` is the **config EEPROM**; the real card is on `0xC0–0xC2` (exactly where this
-emulator already models it). The read protocols are what separate them: the EEPROM is an **addressed
-Microwire** read (start bit + opcode + word address + 16 bits), the SLE4406 is a **sequential**
-bit-stream from reset (no address command).
 
 ## Config EEPROM signature (to provision a bootable config)
 The firmware validates the EEPROM before use: it reads three 16-bit words and accepts only if they
