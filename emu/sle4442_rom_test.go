@@ -25,6 +25,10 @@ func TestSLE4442InROM(t *testing.T) {
 	main := make([]byte, 256)
 	main[0], main[1] = 0x42, 0x99
 	main[4], main[5] = 100, 0 // prepaid balance = 100 units (u16 LE at main[4..5])
+	// issuer-provisioned 3-byte serial/PAN (902600) in the card's identity region (main[20..22]);
+	// stage 12 READS this from the card for recognition, proving the identity is sourced from the SLE4442.
+	// (main[16] is used by stages 4/5 as the update-main read-back scratch, so the serial lives above it.)
+	main[20], main[21], main[22] = 0x90, 0x26, 0x00
 	m.Devices.SLE4442 = NewSLE4442(main, [3]byte{0x11, 0x22, 0x33})
 
 	m.Breakpoints = []Breakpoint{{Space: "logical", Address: 0x1C3D}} // the cave hook (stub9)
@@ -42,18 +46,20 @@ func TestSLE4442InROM(t *testing.T) {
 
 	// Let the cave run the selftest; it then spins in cave_tail (so budget is the expected reason).
 	m.Breakpoints = nil
-	res2, _ := m.Run(RunOptions{Instructions: math.MaxInt64, Cycles: 40_000_000})
+	// Budget must cover all 12 stages; stage 12 reads the serial off the card, and the SLE4442
+	// bit-bang timing is cycle-heavy, so the full run lands around ~40M cycles — 60M gives margin.
+	res2, _ := m.Run(RunOptions{Instructions: math.MaxInt64, Cycles: 60_000_000})
 	finalPC := int(m.CPU.PC)
 	t.Logf("res2: reason=%s cycles=%d finalPC=0x%04X", res2.Reason, res2.Cycles, finalPC)
 	if res2.Fault != nil {
 		t.Logf("res2 FAULT: %s @ pc=0x%X phys=0x%X", res2.Fault.Message, res2.Fault.PC, res2.Fault.Physical)
 	}
-	// The selftest must run under di and spin in cave_tail at the end; if it derailed (e.g. preempted
+	rb := func(a int) int { return m.ReadPhysical(0xB8000 + a) } // absolute phys of common1 addr
+	// The selftest must run under di and spin in the cave at the end; if it derailed (e.g. preempted
 	// into the RTOS) the PC lands in resident firmware (< 0x5000) and the result block is clobbered.
 	if finalPC < 0x5000 || finalPC >= 0x7000 {
-		t.Fatalf("selftest derailed out of the cave: finalPC=0x%04X (expected the cave_tail spin ~0x56F1)", finalPC)
+		t.Fatalf("selftest derailed out of the cave: finalPC=0x%04X (expected the cave spin ~0x5C45)", finalPC)
 	}
-	rb := func(a int) int { return m.ReadPhysical(0xB8000 + a) } // absolute phys of common1 addr
 	result, stage := rb(0xE000), rb(0xE001)
 	b0, b1, atr0, updRB := rb(0xE002), rb(0xE003), rb(0xE004), rb(0xE005)
 	t.Logf("selftest: result=0x%02X stage=%d main[0]=0x%02X main[1]=0x%02X atr0=0x%02X updRB=0x%02X",
@@ -89,10 +95,12 @@ func TestSLE4442InROM(t *testing.T) {
 	}
 	t.Log("PASS: full SLE4442 prepaid integration in-ROM — driver + adapter + BOTH firmware veneers (value & debit) redirect to the card")
 
-	// STAGE 12 — card-type RECOGNITION: the cave's RG stub far-called card_type_match_lookup
-	// (bank_33:57ac) with a seeded GPM103 record + serial, storing the accept/reject byte at 0xE00C.
-	// Increment 1: just prove the call + __bank_call ABI work (byte changed from sentinel 0xEE, no
-	// derail). Acceptance (returns 1) comes once the Card-table entry + DES + sub-check fields are seeded.
+	// STAGE 12 — card-type RECOGNITION: the cave builds a GPM103 record whose serial is READ FROM THE
+	// real SLE4442 (main[20..22], the issuer-provisioned identity), seeds the matching NCC Card-table
+	// entry + DES key, computes the DES check byte with the firmware's own scard_des_encrypt, then the
+	// RG stub far-calls card_type_match_lookup (bank_33:57ac) via the resident veneer 0x3A42. It must
+	// ACCEPT (0x01) with all three sub-checks passing — so the firmware recognises the SLE4442 as a
+	// full card, with the recognition identity sourced from the card itself (the production read path).
 	rec := rb(0xE00C)
 	prog := rb(0xE00D)
 	des := rb(0xE00E)
