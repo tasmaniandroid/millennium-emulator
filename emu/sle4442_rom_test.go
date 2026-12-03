@@ -24,6 +24,7 @@ func TestSLE4442InROM(t *testing.T) {
 	// Insert the card the selftest expects: main[0]=0x42, main[1]=0x99, PSC 11 22 33.
 	main := make([]byte, 256)
 	main[0], main[1] = 0x42, 0x99
+	main[4], main[5] = 100, 0 // prepaid balance = 100 units (u16 LE at main[4..5])
 	m.Devices.SLE4442 = NewSLE4442(main, [3]byte{0x11, 0x22, 0x33})
 
 	m.Breakpoints = []Breakpoint{{Space: "logical", Address: 0x1C3D}} // the cave hook (stub9)
@@ -60,11 +61,17 @@ func TestSLE4442InROM(t *testing.T) {
 	if sle := m.Devices.SLE4442; sle != nil {
 		t.Logf("SLE4442 device commands: %v", sle.Commands)
 	}
-	if result != 0x00 || stage != 5 {
-		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 5)", result, stage)
+	if result != 0x00 || stage != 9 {
+		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 9)", result, stage)
 	}
 	if b0 != 0x42 || b1 != 0x99 {
 		t.Fatalf("in-ROM READ MAIN mismatch: 0x%02X 0x%02X want 42 99", b0, b1)
 	}
-	t.Log("PASS: SC180-compiled SLE4442 driver runs in-ROM and drives the card (reset/read/PSC/update)")
+	// prepaid adapter: initial units (0xE006), after -30 debit (0xE007), after +50 credit (0xE009)
+	pInit, pDebit, pCredit := rb(0xE006), rb(0xE007), rb(0xE009)
+	t.Logf("prepaid: value=%d  after debit 30 => %d  after credit 50 => %d", pInit, pDebit, pCredit)
+	if pInit != 100 || pDebit != 70 || pCredit != 120 {
+		t.Fatalf("prepaid units flow mismatch: got %d/%d/%d want 100/70/120", pInit, pDebit, pCredit)
+	}
+	t.Log("PASS: SLE4442 driver + prepaid adapter run in-ROM (reset/read/PSC/update + recognise/value/debit/credit)")
 }
