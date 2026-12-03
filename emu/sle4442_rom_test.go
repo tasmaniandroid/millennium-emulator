@@ -121,5 +121,21 @@ func TestSLE4442InROM(t *testing.T) {
 		t.Fatalf("card_type_match_lookup rejected (0x%02X) despite sub-checks passing", rec)
 	}
 	t.Logf("*** SLE4442 RECOGNISED AS A FULL CARD: card_type_match_lookup ACCEPTED (0x01); DES+nibble+prefix all pass ***")
-	t.Log("FULL-CARD PATH PROVEN IN-ROM: recognition (card_type_match_lookup) + value + debit all drive the SLE4442 via the firmware's own functions")
+
+	// PRODUCTION READ-TRAMPOLINE HOOK: the build repointed card_record_build_to_956e's resident veneer
+	// (descriptor @0x33F7) to the cave stub RB. cave_tail then invoked it THROUGH the production veneer
+	// 0x33F4 (as the firmware's card session does). RB must have run (0xE052=0xB2) and recognised the
+	// SLE4442 at the real record location ram:0x956e (0xE053=0x01) — proving the dispatch, not just the
+	// recognition function in isolation.
+	rbDone := rb(0xE052)
+	rbAccept := rb(0xE053)
+	t.Logf("read-trampoline hook (0x33F4 veneer -> RB): done=0x%02X accept=0x%02X", rbDone, rbAccept)
+	if rbDone != 0xB2 {
+		t.Fatalf("RB (production veneer hook) did not complete: 0xE052=0x%02X (want 0xB2)", rbDone)
+	}
+	if rbAccept != 0x01 {
+		t.Fatalf("RB via the production veneer 0x33F4 did not ACCEPT: 0xE053=0x%02X (want 0x01)", rbAccept)
+	}
+	t.Logf("*** PRODUCTION READ-TRAMPOLINE PROVEN: repointed veneer 0x33F4 -> cave RB -> record @0x956e -> ACCEPT ***")
+	t.Log("FULL-CARD PATH PROVEN IN-ROM: recognition (card_type_match_lookup, incl. via the production veneer hook) + value + debit all drive the SLE4442 via the firmware's own functions")
 }
