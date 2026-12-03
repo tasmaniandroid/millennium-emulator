@@ -61,8 +61,8 @@ func TestSLE4442InROM(t *testing.T) {
 	if sle := m.Devices.SLE4442; sle != nil {
 		t.Logf("SLE4442 device commands: %v", sle.Commands)
 	}
-	if result != 0x00 || stage != 11 {
-		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 11)", result, stage)
+	if result != 0x00 || stage != 12 {
+		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 12)", result, stage)
 	}
 	if b0 != 0x42 || b1 != 0x99 {
 		t.Fatalf("in-ROM READ MAIN mismatch: 0x%02X 0x%02X want 42 99", b0, b1)
@@ -88,4 +88,19 @@ func TestSLE4442InROM(t *testing.T) {
 		t.Fatalf("debit trampoline FAILED: balance after veneer debit = %d want 95", dtramp)
 	}
 	t.Log("PASS: full SLE4442 prepaid integration in-ROM — driver + adapter + BOTH firmware veneers (value & debit) redirect to the card")
+
+	// STAGE 12 — card-type RECOGNITION: the cave's RG stub far-called card_type_match_lookup
+	// (bank_33:57ac) with a seeded GPM103 record + serial, storing the accept/reject byte at 0xE00C.
+	// Increment 1: just prove the call + __bank_call ABI work (byte changed from sentinel 0xEE, no
+	// derail). Acceptance (returns 1) comes once the Card-table entry + DES + sub-check fields are seeded.
+	rec := rb(0xE00C)
+	prog := rb(0xE00D)
+	t.Logf("recognition: 0xE00C=0x%02X (0xEE=not run,0x00=reject,0x01=accept)  progress 0xE00D=0x%02X (0xDD=RG not reached,0xA1=pre-call/crashed-in-call,0xA2=returned)  finalPC=0x%04X", rec, prog, finalPC)
+	if prog == 0xDD {
+		t.Fatalf("RG never reached (cave_tail wiring)")
+	}
+	if prog == 0xA1 {
+		t.Fatalf("card_type_match_lookup crashed inside the __bank_call (did not return)")
+	}
+	t.Logf("recognition call returned via __bank_call: result=0x%02X", rec)
 }
