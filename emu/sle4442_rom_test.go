@@ -61,8 +61,8 @@ func TestSLE4442InROM(t *testing.T) {
 	if sle := m.Devices.SLE4442; sle != nil {
 		t.Logf("SLE4442 device commands: %v", sle.Commands)
 	}
-	if result != 0x00 || stage != 9 {
-		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 9)", result, stage)
+	if result != 0x00 || stage != 11 {
+		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 11)", result, stage)
 	}
 	if b0 != 0x42 || b1 != 0x99 {
 		t.Fatalf("in-ROM READ MAIN mismatch: 0x%02X 0x%02X want 42 99", b0, b1)
@@ -73,5 +73,19 @@ func TestSLE4442InROM(t *testing.T) {
 	if pInit != 100 || pDebit != 70 || pCredit != 120 {
 		t.Fatalf("prepaid units flow mismatch: got %d/%d/%d want 100/70/120", pInit, pDebit, pCredit)
 	}
-	t.Log("PASS: SLE4442 driver + prepaid adapter run in-ROM (reset/read/PSC/update + recognise/value/debit/credit)")
+	// VALUE TRAMPOLINE: the firmware's resident value veneer (0x33E8), repointed to the cave, must now
+	// report the SLE4442 balance (120) instead of decoding SLE4406 cells.
+	vtramp := rb(0xE00A)
+	t.Logf("value trampoline: firmware veneer 0x33E8 returned %d (want 120 = SLE4442 balance)", vtramp)
+	if vtramp != 120 {
+		t.Fatalf("value trampoline FAILED: veneer returned %d want 120", vtramp)
+	}
+	// DEBIT TRAMPOLINE: the firmware's resident debit veneer (0x3412), repointed to the cave, must now
+	// debit the SLE4442 (120 - 25 = 95) instead of planning an SLE4406 cell burn.
+	dtramp := rb(0xE00B)
+	t.Logf("debit trampoline: firmware veneer 0x3412 debited the card -> balance %d (want 95 = 120-25)", dtramp)
+	if dtramp != 95 {
+		t.Fatalf("debit trampoline FAILED: balance after veneer debit = %d want 95", dtramp)
+	}
+	t.Log("PASS: full SLE4442 prepaid integration in-ROM — driver + adapter + BOTH firmware veneers (value & debit) redirect to the card")
 }
