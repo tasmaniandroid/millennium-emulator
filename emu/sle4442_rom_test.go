@@ -1,0 +1,70 @@
+package emu
+
+import (
+	"math"
+	"os"
+	"testing"
+)
+
+const sle4442ROMPath = "/home/clank/src/Millennium_Mods/mods/sle4442/build/FW_2.11_NKA1X02_SLE4442test_1mb.bin"
+
+// TestSLE4442InROM boots the SLE4442 self-test ROM (the SC180-compiled driver in a code-cave, run
+// once at boot via the config_load hook) with the emulator SLE4442 device inserted, and checks the
+// driver drove the card correctly end-to-end. This is the SD-mod playbook applied to the SLE4442:
+// it proves the real compiled C driver — not just a Go mirror — talks to the card in-ROM.
+func TestSLE4442InROM(t *testing.T) {
+	rom, err := os.ReadFile(sle4442ROMPath)
+	if err != nil {
+		t.Skip("SLE4442 test ROM not found (run mods/sle4442/build/build_rom.sh): " + err.Error())
+	}
+	m := NewMachine("mtr2")
+	if err := m.Load(rom, sle4442ROMPath, nil, "mtr2"); err != nil {
+		t.Fatal(err)
+	}
+	// Insert the card the selftest expects: main[0]=0x42, main[1]=0x99, PSC 11 22 33.
+	main := make([]byte, 256)
+	main[0], main[1] = 0x42, 0x99
+	m.Devices.SLE4442 = NewSLE4442(main, [3]byte{0x11, 0x22, 0x33})
+
+	m.Breakpoints = []Breakpoint{{Space: "logical", Address: 0x1C3D}} // the cave hook (stub9)
+	res, err := m.Run(RunOptions{Instructions: math.MaxInt64, Cycles: 150_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Fault != nil {
+		t.Fatalf("boot fault before hook: %s @ pc=0x%X phys=0x%X", res.Fault.Message, res.Fault.PC, res.Fault.Physical)
+	}
+	if res.Reason != "breakpoint" {
+		t.Fatalf("cave hook (0x1C3D) never fired: reason=%s cycles=%d", res.Reason, res.Cycles)
+	}
+	t.Logf("hook fired @ %d cycles; running the cave selftest", res.Cycles)
+
+	// Let the cave run the selftest; it then spins in cave_tail (so budget is the expected reason).
+	m.Breakpoints = nil
+	res2, _ := m.Run(RunOptions{Instructions: math.MaxInt64, Cycles: 40_000_000})
+	finalPC := int(m.CPU.PC)
+	t.Logf("res2: reason=%s cycles=%d finalPC=0x%04X", res2.Reason, res2.Cycles, finalPC)
+	if res2.Fault != nil {
+		t.Logf("res2 FAULT: %s @ pc=0x%X phys=0x%X", res2.Fault.Message, res2.Fault.PC, res2.Fault.Physical)
+	}
+	// The selftest must run under di and spin in cave_tail at the end; if it derailed (e.g. preempted
+	// into the RTOS) the PC lands in resident firmware (< 0x5000) and the result block is clobbered.
+	if finalPC < 0x5000 || finalPC >= 0x7000 {
+		t.Fatalf("selftest derailed out of the cave: finalPC=0x%04X (expected the cave_tail spin ~0x56F1)", finalPC)
+	}
+	rb := func(a int) int { return m.ReadPhysical(0xB8000 + a) } // absolute phys of common1 addr
+	result, stage := rb(0xE000), rb(0xE001)
+	b0, b1, atr0, updRB := rb(0xE002), rb(0xE003), rb(0xE004), rb(0xE005)
+	t.Logf("selftest: result=0x%02X stage=%d main[0]=0x%02X main[1]=0x%02X atr0=0x%02X updRB=0x%02X",
+		result, stage, b0, b1, atr0, updRB)
+	if sle := m.Devices.SLE4442; sle != nil {
+		t.Logf("SLE4442 device commands: %v", sle.Commands)
+	}
+	if result != 0x00 || stage != 5 {
+		t.Fatalf("SLE4442 in-ROM selftest FAILED: result=0x%02X stage=%d (want result 0x00, stage 5)", result, stage)
+	}
+	if b0 != 0x42 || b1 != 0x99 {
+		t.Fatalf("in-ROM READ MAIN mismatch: 0x%02X 0x%02X want 42 99", b0, b1)
+	}
+	t.Log("PASS: SC180-compiled SLE4442 driver runs in-ROM and drives the card (reset/read/PSC/update)")
+}
