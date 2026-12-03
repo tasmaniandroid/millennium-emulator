@@ -95,12 +95,23 @@ func TestSLE4442InROM(t *testing.T) {
 	// derail). Acceptance (returns 1) comes once the Card-table entry + DES + sub-check fields are seeded.
 	rec := rb(0xE00C)
 	prog := rb(0xE00D)
-	t.Logf("recognition: 0xE00C=0x%02X (0xEE=not run,0x00=reject,0x01=accept)  progress 0xE00D=0x%02X (0xDD=RG not reached,0xA1=pre-call/crashed-in-call,0xA2=returned)  finalPC=0x%04X", rec, prog, finalPC)
+	des := rb(0xE00E)
+	nib := rb(0xE00F)
+	pfx := rb(0xE050)
+	t.Logf("recognition: full=0x%02X prog=0x%02X | sub-checks DES=0x%02X nibble=0x%02X prefix=0x%02X | finalPC=0x%04X",
+		rec, prog, des, nib, pfx, finalPC)
 	if prog == 0xDD {
 		t.Fatalf("RG never reached (cave_tail wiring)")
 	}
 	if prog == 0xA1 {
-		t.Fatalf("card_type_match_lookup crashed inside the __bank_call (did not return)")
+		t.Fatalf("recognition crashed inside the call (prog stuck at 0xA1)")
 	}
-	t.Logf("recognition call returned via __bank_call: result=0x%02X", rec)
+	if des != 0x01 || nib != 0x01 || pfx != 0x01 {
+		t.Fatalf("a recognition sub-check failed: DES=0x%02X nibble=0x%02X prefix=0x%02X (want all 0x01)", des, nib, pfx)
+	}
+	if rec != 0x01 {
+		t.Fatalf("card_type_match_lookup rejected (0x%02X) despite sub-checks passing", rec)
+	}
+	t.Logf("*** SLE4442 RECOGNISED AS A FULL CARD: card_type_match_lookup ACCEPTED (0x01); DES+nibble+prefix all pass ***")
+	t.Log("FULL-CARD PATH PROVEN IN-ROM: recognition (card_type_match_lookup) + value + debit all drive the SLE4442 via the firmware's own functions")
 }
