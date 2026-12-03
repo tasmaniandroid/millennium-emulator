@@ -38,6 +38,9 @@ func (m *Machine) Input(port int) int {
 		if len(d.EeOut) > 0 {
 			ee = d.EeOut[0] << 3
 		}
+		if d.SD != nil && d.SD.cs { // SD drives the shared DO line (bit3) when selected
+			ee = sdMiso(d.SD) << 3
+		}
 		v = ee | 16
 		if b.Family == "mtr1" {
 			v |= 64 | boolInt(!d.CashboxRemoved, 128)
@@ -161,6 +164,7 @@ func (m *Machine) Output(port, value int) error {
 		modemOutput(m, v, old)
 	}
 	smartOutput(m, p, v, old)
+	sdOutput(m, p)
 	if p == b.Display && (int(m.Ports[b.PioB])&64) == 0 {
 		m.DisplayWrite(v, (int(m.Ports[b.PioB])&32) != 0)
 	}

@@ -195,6 +195,7 @@ type Devices struct {
 	Voice             ByteList             `json:"voice"`
 	UnknownCommands   ByteList             `json:"unknownCommands"`
 	Management        string               `json:"management"`
+	SD                *SDCard              `json:"sd,omitempty"`
 }
 
 // Machine is the emulated phone: CPU, memory, ports and devices.
