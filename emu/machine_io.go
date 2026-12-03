@@ -165,6 +165,7 @@ func (m *Machine) Output(port, value int) error {
 	}
 	smartOutput(m, p, v, old)
 	sdOutput(m, p)
+	sle44Output(m, p)
 	if p == b.Display && (int(m.Ports[b.PioB])&64) == 0 {
 		m.DisplayWrite(v, (int(m.Ports[b.PioB])&32) != 0)
 	}

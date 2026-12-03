@@ -120,6 +120,9 @@ func cardSensors(r *Reader) int {
 }
 
 func cardInput(m *Machine) int {
+	if c := m.Devices.SLE4442; c != nil && c.Present {
+		return sle44Miso(c) // command-based SLE4442 drives the I/O line (0xC0 bit1)
+	}
 	r := m.Devices.Reader
 	if r.Kind == nil || *r.Kind != "smart" || r.Position != "seated" || len(r.Image) == 0 {
 		return 1
