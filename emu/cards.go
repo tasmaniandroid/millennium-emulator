@@ -223,7 +223,7 @@ func smartOutput(m *Machine, port, value, old int) {
 	}
 }
 
-// CardEvent applies a card action: insert (magnetic or smart), remove, or
+// CardEvent applies a card action: insert (magnetic, smart or sle4442), remove, or
 // a direct position change. Inserts require an empty reader; removal keeps
 // the card 'partial' until its sample timeline completes.
 func CardEvent(m *Machine, data map[string]any) error {
@@ -242,6 +242,9 @@ func CardEvent(m *Machine, data map[string]any) error {
 		return nil
 	case "remove":
 		r.Position = "partial"
+		if c := m.Devices.SLE4442; c != nil {
+			c.Present = false
+		}
 		if r.Kind != nil && *r.Kind == "magnetic" {
 			bits, err := EncodeTrack2(r.Track2)
 			if err != nil {
@@ -288,6 +291,14 @@ func CardEvent(m *Machine, data map[string]any) error {
 		for i, b := range bits {
 			r.Samples[i] = byte(b)
 		}
+	} else if kind == "sle4442" {
+		// The SLE4442 is command-based (m.Devices.SLE4442); the Reader only supplies the
+		// CP/CFS card-detect sensors, which go partial -> seated like a smart image.
+		mainImg, psc, err := sle4442Payload(data)
+		if err != nil {
+			return err
+		}
+		m.Devices.SLE4442 = NewSLE4442(mainImg, psc)
 	} else {
 		hexStr, _ := data["hex"].(string)
 		clean := wsRe.ReplaceAllString(hexStr, "")
@@ -303,6 +314,36 @@ func CardEvent(m *Machine, data map[string]any) error {
 	r.FinishCycle = r.NextSample + float64(len(r.Samples))*r.SamplePeriod + m.MsCycles(100)
 	r.FinishPosition = "seated"
 	return nil
+}
+
+// sle4442DefaultPSC is the factory-fresh SLE4442 programmable security code.
+var sle4442DefaultPSC = [3]byte{0xFF, 0xFF, 0xFF}
+
+// sle4442Payload decodes the optional main-memory image ("hex", up to 256 bytes,
+// padded with 0xFF; empty = blank card) and PSC ("psc", 3 hex bytes, default FF FF FF).
+func sle4442Payload(data map[string]any) ([]byte, [3]byte, error) {
+	psc := sle4442DefaultPSC
+	var mainImg []byte
+	if v, ok := data["hex"]; ok && v != nil {
+		hexStr, isStr := v.(string)
+		img, err := hex.DecodeString(wsRe.ReplaceAllString(hexStr, ""))
+		if !isStr || err != nil {
+			return nil, psc, errPlain("SLE4442 main image must be hexadecimal bytes")
+		}
+		if len(img) > 256 {
+			img = img[:256]
+		}
+		mainImg = img
+	}
+	if v, ok := data["psc"]; ok && v != nil {
+		hexStr, isStr := v.(string)
+		b, err := hex.DecodeString(wsRe.ReplaceAllString(hexStr, ""))
+		if !isStr || err != nil || len(b) != 3 {
+			return nil, psc, errPlain("SLE4442 psc must be 3 hexadecimal bytes")
+		}
+		copy(psc[:], b)
+	}
+	return mainImg, psc, nil
 }
 
 func cardTick(m *Machine) {
@@ -422,5 +463,9 @@ func ValidateCard(data map[string]any) error {
 		}
 		return nil
 	}
-	return errPlain("Card kind must be magnetic or smart")
+	if kind == "sle4442" {
+		_, _, err := sle4442Payload(data)
+		return err
+	}
+	return errPlain("Card kind must be magnetic, smart or sle4442")
 }

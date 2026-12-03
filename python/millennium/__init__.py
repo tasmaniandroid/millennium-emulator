@@ -449,10 +449,18 @@ class Phone:
 
     def card_insert(self, track2: str | None = None, *, kind: str = "magnetic",
                     hex_image: str | None = None, write_protected: bool | None = None,
-                    run_instructions: int = 200_000) -> None:
+                    psc: str | None = None, run_instructions: int = 200_000) -> None:
+        """Insert a card. kind="sle4442": hex_image = main memory (<=256 bytes,
+        padded 0xFF; omit for blank), psc = 3 hex bytes (default "FFFFFF")."""
         if kind == "magnetic":
             data = {"action": "insert", "kind": "magnetic",
                     "track2": track2 or ";4012888888=3012101000000000000?"}
+        elif kind == "sle4442":
+            data = {"action": "insert", "kind": "sle4442"}
+            if hex_image is not None:
+                data["hex"] = hex_image
+            if psc is not None:
+                data["psc"] = psc
         else:
             data = {"action": "insert", "kind": "smart", "hex": hex_image}
             if write_protected is not None:
